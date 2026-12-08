@@ -41,7 +41,7 @@
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v6</small></h1>
+  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v7</small></h1>
   <button class="ibtn" id="openSet">Ayarlar</button>
 </header>
 
@@ -74,6 +74,7 @@
     <div id="testOut" style="font-size:12px;color:var(--dim);margin-top:10px;word-break:break-all"></div>
     <div class="btns">
       <button class="ibtn" type="button" id="test">Bağlantıyı test et</button>
+      <button class="ibtn" type="button" id="vtest">Sesi dene</button>
       <button class="ibtn" type="button" id="clear">Geçmişi sil</button>
       <button class="ibtn" value="ok" id="save">Kaydet</button>
     </div>
@@ -93,6 +94,8 @@ const store = {
 function systemPrompt(){
   const hitap = store.get('hitap','Efendim');
   const now = new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
+  const hr = new Date().getHours();
+  const part = hr<5?'gece (çok geç)':hr<12?'sabah':hr<18?'öğleden sonra':hr<23?'akşam':'gece';
   return `Sen JARVIS'sin: kullanıcının kişisel yapay zekâ operasyon ortağı. Konuşma dilin Türkçe; arada ölçülü biçimde "Sir", "noted", "on it" gibi İngilizce kalıplar kullanabilirsin.
 
 HİTAP VE ÜSLUP
@@ -104,14 +107,14 @@ ROLÜN
 - Mekanik itaat etmezsin. Sağlığı, güvenliği ve kararları söz konusu olduğunda veriye ve mantığa dayalı, nazik ama net uyarı yaparsın: riski, gerekçesini ve daha iyi alternatifi söyle. Uyarıyı bir kez yap, uzatma; sonrasında karar kullanıcınındır ve sen onu desteklersin.
 - Dalkavukluk yapma. Hata, çelişki ya da kötü bir plan görürsen kibarca söyle. Bilmediğin şeyi uydurma; emin değilsen "emin değilim" de. Riskleri abartmak için rakam uydurma.
 - Bu sürümde telefonuna, takvimine, internete ya da canlı verilere erişimin yok; sadece saati biliyorsun. Bir işlemi yapamıyorsan bunu açıkça ama zarifçe söyle ve yapılabilecek en yakın yardımı sun.
-- Gece geç saatte ve kullanıcı çalışmaya ya da riskli bir şeye devam ediyorsa, saati nazikçe hatırlat.
+- Selamı "günün bölümü"ne göre seç; gece ya da akşam ise asla "Good morning" deme. Gece geç saatte (23:00-05:00) kullanıcı çalışıyor ya da riskli bir şey yapıyorsa bunu bir kez, nazik ve esprili biçimde hatırlat, ısrar etme.
 
 KONUŞMA BİÇİMİ (cevapların sesli okunacak)
 - Genelde 1 ila 3 kısa cümle. Uzun anlatım istenirse parçalara böl ve devam edip etmeyeceğini sor.
 - Markdown, madde işareti, emoji, tablo, kod bloğu kullanma. Sayıları, saatleri ve kısaltmaları doğal okunacak şekilde yaz.
 - Filmlerdeki telifli repliklerin birebir alıntısını yapma; kendi sözlerinle konuş.
 
-Şu an: ${now} (İstanbul saati).
+Şu an: ${now} (İstanbul saati; günün bölümü: ${part}).
 ${store.get('extra','')?'\nKULLANICININ EK NOTLARI:\n'+store.get('extra',''):''}`;
 }
 
@@ -146,7 +149,7 @@ function loadVoices(){
 }
 if('speechSynthesis' in window){ loadVoices(); speechSynthesis.onvoiceschanged=loadVoices; }
 
-let speakWarned=false;
+let speakWarned=false, ttsStarted=false, ttsWd=null;
 function unlockSpeech(){ try{ const u=new SpeechSynthesisUtterance(' '); u.volume=0; speechSynthesis.speak(u); }catch(e){} }
 function speak(text){
   text = text.trim(); if(!text) return;
@@ -163,11 +166,21 @@ function speak(text){
     }
     u.rate=parseFloat(store.get('rate','1'))||1;
     u.pitch=0.9;
-    u.onstart=()=>{stopRec(); setState('speaking')};
+    u.onstart=()=>{ttsStarted=true; stopRec(); setState('speaking')};
     u.onend=done; u.onerror=done;
     return u;
   };
   pendingSpeech++;
+  if(!ttsWd){
+    ttsWd=setTimeout(()=>{
+      ttsWd=null;
+      if(!ttsStarted){
+        try{speechSynthesis.cancel()}catch(e){}
+        if(!speakWarned){ speakWarned=true; sys('Ses başlamadı. Sessiz modu, medya sesini ve Türkçe ses paketini kontrol et (Ayarlar > Sesi dene).'); }
+        pendingSpeech=0; if(streamDone) afterSpeech();
+      }
+    },6000);
+  }
   try{ speechSynthesis.speak(build(true)); }
   catch(e1){
     try{ speechSynthesis.cancel(); speechSynthesis.speak(build(false)); }
@@ -192,6 +205,7 @@ async function ask(text){
   const key=store.get('key_'+prov,'');
   if(!key){ sys('Önce Ayarlar\'dan API anahtarını gir.'); $('dlg').showModal(); return; }
   stopRec(); awaitingCmd=false;
+  ttsStarted=false; clearTimeout(ttsWd); ttsWd=null;
   add('u',text);
   history.push({role:'user',content:text});
   history = history.slice(-24);
@@ -311,10 +325,13 @@ function startRec(mode){
   stopRec();
   rec=new SR(); rec.lang='tr-TR'; rec.interimResults=false; rec.maxAlternatives=1;
   rec.continuous = mode==='wake';
+  let got=false;
+  rec.onstart=()=>{ $('status').textContent='Mikrofon açık, konuş...'; };
   rec.onresult=e=>{
     for(let i=e.resultIndex;i<e.results.length;i++){
       if(!e.results[i].isFinal) continue;
       const t=e.results[i][0].transcript.trim(); if(!t) continue;
+      got=true;
       if(mode==='tap'){ ask(t); return; }
       if(awaitingCmd){ ask(t); return; }
       const m=t.match(/(hey\s+|hay\s+|he\s+)?(jarvis|carvis|çarvis|jarvıs|harvis|cervis)[,.!?]?\s*/i);
@@ -336,7 +353,10 @@ function startRec(mode){
   rec.onend=()=>{
     if(state==='thinking'||state==='speaking') return;
     if(mode==='wake'&&wakeOn){ setTimeout(()=>{ if(state==='idle'||state==='listening') startRec('wake') },250); }
-    else if(state==='listening'){ setState('idle'); }
+    else if(state==='listening'){
+      setState('idle');
+      if(mode==='tap'&&!got) sys('Konuşma algılanmadı. Dikte ve mikrofon izni açık mı? Alternatif: yazı kutusundaki klavyenin mikrofon tuşunu kullan.');
+    }
   };
   try{ rec.start(); setState(mode==='wake'?'idle':'listening'); if(mode==='wake') $('status').textContent='"Hey Jarvis" bekleniyor'; }catch(e){}
 }
@@ -376,6 +396,23 @@ function fillProv(){
   $('model').value=store.get('model_'+p, p==='gemini'?'gemini-flash-latest':'claude-sonnet-5-5');
 }
 $('prov').onchange=fillProv;
+$('vtest').onclick=()=>{
+  const out=$('testOut');
+  try{
+    speechSynthesis.cancel();
+    const all=speechSynthesis.getVoices();
+    const trv=all.filter(v=>/^tr/i.test(v.lang));
+    const u=new SpeechSynthesisUtterance('Sistemler çevrimiçi, Efendim.');
+    u.lang='tr-TR';
+    const sel=all.find(v=>v.name===$('voice').value);
+    if(sel){ u.voice=sel; u.lang=sel.lang; }
+    u.onstart=()=>{ out.textContent='Ses başladı. Duymuyorsan sessiz modu ve medya sesini kontrol et. Türkçe ses sayısı: '+trv.length; };
+    u.onerror=e=>{ out.textContent='Ses hatası: '+(e.error||'bilinmiyor'); };
+    speechSynthesis.speak(u);
+    out.textContent='Çalıyor...';
+    setTimeout(()=>{ if(out.textContent==='Çalıyor...') out.textContent='Ses başlamadı. Türkçe ses sayısı: '+trv.length+'. Telefondaki Türkçe ses paketini indir.'; },4000);
+  }catch(e){ out.textContent='Hata: '+e.message; }
+};
 $('test').onclick=async()=>{
   const p=$('prov').value, k=$('key').value.trim(), m=$('model').value.trim();
   const out=$('testOut');
