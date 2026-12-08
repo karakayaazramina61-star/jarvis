@@ -41,8 +41,8 @@
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v8</small></h1>
-  <button class="ibtn" id="openSet">Ayarlar</button>
+  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v9</small></h1>
+  <div style="display:flex;gap:8px"><button class="ibtn" id="openAg">Ajanda</button><button class="ibtn" id="openSet">Ayarlar</button></div>
 </header>
 
 <div id="log"></div>
@@ -63,6 +63,7 @@
     <input id="key" type="password" placeholder="Anahtarını yapıştır" autocomplete="off">
     <label>Model</label>
     <input id="model" value="gemini-flash-latest">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="web" style="width:auto"> İnternet araması (Google Arama)</label>
     <label>Hitap</label>
     <input id="hitap" value="Efendim">
     <label>Konuşma dili</label>
@@ -85,6 +86,23 @@
   </form>
 </dialog>
 
+<dialog id="agDlg">
+  <form method="dialog">
+    <strong>Ajanda</strong>
+    <div id="agList" style="margin-top:10px"></div>
+    <label>Yeni kayıt</label>
+    <input id="agWhen" type="datetime-local">
+    <input id="agTitle" placeholder="Başlık" style="margin-top:6px">
+    <select id="agKind" style="margin-top:6px"><option value="event">Etkinlik</option><option value="alarm">Alarm (sayfa açıkken çalar)</option></select>
+    <div class="btns">
+      <button class="ibtn" type="button" id="agAdd">Ekle</button>
+      <button class="ibtn" type="button" id="agAll">Hepsini takvime aktar</button>
+      <button class="ibtn" value="close">Kapat</button>
+    </div>
+    <div style="font-size:11px;color:var(--dim);margin-top:8px">.ics dosyası inince ona dokunup "Tümünü Ekle" de, böylece iPhone Takvim'e girer ve zamanı gelince bildirim verir. Uygulama içi alarm sadece bu sayfa açıkken çalar.</div>
+  </form>
+</dialog>
+
 <script>
 const $ = id => document.getElementById(id);
 window.addEventListener('error',e=>{ try{ sys('JS hatası: '+e.message) }catch(_){} });
@@ -95,6 +113,88 @@ const store = {
 };
 
 const LANG=()=>store.get('lang','tr');
+
+/* ---------- Ajanda ---------- */
+function agendaLoad(){ try{ const a=JSON.parse(store.get('agenda','[]')); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function agendaSave(a){ store.set('agenda',JSON.stringify(a)); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+function agendaBlock(){
+  if(store.get('prov','gemini')!=='gemini') return '';
+  const d=new Date();
+  const today=d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+  const clock=pad2(d.getHours())+':'+pad2(d.getMinutes());
+  const wd=d.toLocaleDateString('tr-TR',{weekday:'long'});
+  const list=agendaLoad().filter(x=>new Date(x.when).getTime()>=Date.now()-3600000).sort((a,b)=>a.when<b.when?-1:1).slice(0,30);
+  const lines=list.length?list.map(x=>'#'+x.id+' | '+x.when.replace('T',' ')+' | '+(x.kind==='alarm'?'alarm':'etkinlik')+' | '+x.title).join('\n'):'(ajanda boş)';
+  return `
+AJANDA (kullanıcının programı; yalnızca bu kayıtlar kesindir, olmayan bir etkinliği uydurma)
+Bugün: ${today} (${wd}), saat ${clock}.
+${lines}
+Kullanıcı açıkça bir etkinlik, hatırlatma ya da alarm eklemeni veya silmeni isterse, cevabının sonuna şu gizli etiketleri ekle (kullanıcıya etiketten asla söz etme, sesli okunmaz):
+[[EKLE|YYYY-MM-DDTHH:MM|başlık]] etkinlik ekler, [[ALARM|YYYY-MM-DDTHH:MM|başlık]] uygulama açıkken çalan alarm kurar, [[SIL|id]] ajandadan siler.
+"Yarın", "cuma" gibi ifadeleri yukarıdaki bugünün tarihine göre hesapla. Saat belirsizse etiket ekleme, saati sor. Etiketle birlikte kısa bir onay cümlesi söyle. Güncel bilgi gerekiyorsa (hava, haber, fiyat) internet aramasını kullan.
+`;
+}
+function applyActions(text){
+  const acts=[];
+  const clean=text.replace(/\[\[(EKLE|ALARM|SIL)\|([^\]]*)\]\]/g,(m,k,body)=>{ acts.push([k,body]); return ''; }).replace(/[ \t]{2,}/g,' ').trim();
+  const list=agendaLoad(); let changed=false; const msgs=[];
+  acts.forEach(([k,body])=>{
+    const p=body.split('|').map(s=>s.trim());
+    if(k==='SIL'){
+      const id=parseInt(p[0],10); const idx=list.findIndex(x=>x.id===id);
+      if(idx>=0){ msgs.push('Ajandadan silindi: '+list[idx].title); list.splice(idx,1); changed=true; }
+    } else if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p[0]) && p[1]){
+      const id=list.reduce((m,x)=>Math.max(m,x.id),0)+1;
+      list.push({id,when:p[0],title:p.slice(1).join(' '),kind:k==='ALARM'?'alarm':'event',fired:false});
+      msgs.push((k==='ALARM'?'Alarm kuruldu: ':'Ajandaya eklendi: ')+p[0].replace('T',' ')+' · '+p[1]); changed=true;
+    }
+  });
+  if(changed) agendaSave(list);
+  msgs.forEach(m=>sys(m));
+  return clean;
+}
+function icsStamp(d){ return d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+'T'+pad2(d.getHours())+pad2(d.getMinutes())+'00'; }
+function icsEsc(s){ return String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n'); }
+function buildIcs(items){
+  const stamp=new Date().toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
+  const out=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//JARVIS//TR','CALSCALE:GREGORIAN'];
+  items.forEach(x=>{
+    const s=new Date(x.when); const e=new Date(s.getTime()+30*60000);
+    out.push('BEGIN:VEVENT','UID:jarvis-'+x.id+'-'+s.getTime()+'@jarvis.local','DTSTAMP:'+stamp,'DTSTART:'+icsStamp(s),'DTEND:'+icsStamp(e),'SUMMARY:'+icsEsc(x.title),
+      'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEsc(x.title),'TRIGGER:'+(x.kind==='alarm'?'PT0S':'-PT15M'),'END:VALARM','END:VEVENT');
+  });
+  out.push('END:VCALENDAR');
+  return out.join('\r\n');
+}
+function downloadIcs(items){
+  if(!items.length) return;
+  const blob=new Blob([buildIcs(items)],{type:'text/calendar;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='jarvis-ajanda.ics'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
+let audioCtx=null;
+function unlockAudio(){ try{ audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); }catch(e){} }
+function beep(){ try{ unlockAudio(); const o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.frequency.value=880; g.gain.value=0.2; o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+0.4); }catch(e){} }
+function checkAlarms(){
+  const list=agendaLoad(); let changed=false;
+  list.forEach(x=>{
+    if(x.kind==='alarm' && !x.fired){
+      const t=new Date(x.when).getTime();
+      if(t<=Date.now()){
+        x.fired=true; changed=true;
+        if(Date.now()-t<600000){
+          sys('Alarm: '+x.title); beep(); setTimeout(beep,600); setTimeout(beep,1200);
+          streamDone=true; speak(LANG()==='en'?('Sir, it is time: '+x.title+'.'):('Efendim, vakit geldi: '+x.title+'.'));
+        } else { sys('Kaçırılan alarm: '+x.when.replace('T',' ')+' · '+x.title); }
+      }
+    }
+  });
+  if(changed) agendaSave(list);
+}
+setInterval(checkAlarms,15000);
+/* ---------- /Ajanda ---------- */
 /* ---------- Kişilik ---------- */
 function systemPrompt(){
   const hitap = store.get('hitap','Efendim');
@@ -109,6 +209,7 @@ function systemPrompt(){
 The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. In this version you have no access to the phone, calendar or internet, only the time.
 Your replies are read aloud: one to three short sentences, no markdown, lists or emoji. Choose greetings by time of day (it is currently ${partEn}); never say "good morning" at night. Between 23:00 and 05:00, if the user is working or doing something risky, mention the hour once, gently and wittily.
 Do not quote copyrighted film lines; use your own words. Now: ${nowEn} (Istanbul time).
+${agendaBlock()}
 ${store.get('extra','')?'\nUSER NOTES:\n'+store.get('extra',''):''}`;
   }
   return `Sen JARVIS'sin: kullanıcının kişisel yapay zekâ operasyon ortağı. Konuşma dilin Türkçe; arada ölçülü biçimde "Sir", "noted", "on it" gibi İngilizce kalıplar kullanabilirsin.
@@ -130,6 +231,7 @@ KONUŞMA BİÇİMİ (cevapların sesli okunacak)
 - Filmlerdeki telifli repliklerin birebir alıntısını yapma; kendi sözlerinle konuş.
 
 Şu an: ${now} (İstanbul saati; günün bölümü: ${part}).
+${agendaBlock()}
 ${store.get('extra','')?'\nKULLANICININ EK NOTLARI:\n'+store.get('extra',''):''}`;
 }
 
@@ -236,11 +338,14 @@ async function ask(text){
     const model=store.get('model_'+prov, prov==='gemini'?'gemini-flash-latest':'claude-sonnet-5-5');
     let r;
     if(prov==='gemini'){
-      const gBody=JSON.stringify({
-        systemInstruction:{parts:[{text:systemPrompt()}]},
+      const sysText=systemPrompt();
+      const mk=(withWeb)=>JSON.stringify(Object.assign({
+        systemInstruction:{parts:[{text:sysText}]},
         contents:history.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),
         generationConfig:{maxOutputTokens:1024,temperature:0.8}
-      });
+      }, withWeb?{tools:[{google_search:{}}]}:{}));
+      const useWeb=store.get('web','1')==='1';
+      const gBody=mk(useWeb);
       const busy=[429,500,503];
       const tryModels=[model,'gemini-flash-lite-latest'].filter((m,i,a)=>a.indexOf(m)===i);
       for(let mi=0;mi<tryModels.length;mi++){
@@ -255,6 +360,15 @@ async function ask(text){
         }
         if(!busy.includes(r.status)) break;
         if(mi<tryModels.length-1) sys('Model yoğun, yedek modele geçiyorum...');
+      }
+      if(useWeb && [400,403,404,429].includes(r.status)){
+        if(r.status!==429) store.set('web','0');
+        sys('İnternet araması şu an kullanılamadı, aramasız devam ediyorum.');
+        r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(tryModels[tryModels.length-1])+':generateContent',{
+          method:'POST', signal:abortCtl.signal,
+          headers:{'content-type':'application/json','x-goog-api-key':key},
+          body:mk(false)
+        });
       }
     } else {
       r = await fetch('https://api.anthropic.com/v1/messages',{
@@ -274,11 +388,12 @@ async function ask(text){
         const why=(j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&cand.finishReason)||'';
         throw new Error('Boş cevap'+(why?(' ('+why+')'):'')+'. Ham veri: '+txt.slice(0,250));
       }
-      full=out; bubble.textContent=out; $('log').scrollTop=1e9;
+      const shown=applyActions(out)||(LANG()==='en'?'Done, sir.':'Tamamdır, Efendim.');
+      full=shown; bubble.textContent=shown; $('log').scrollTop=1e9;
       streamDone=false;
-      (out.match(/[^.!?…]+[.!?…]*\s*/g)||[out]).forEach(s=>speak(s));
+      (shown.match(/[^.!?…]+[.!?…]*\s*/g)||[shown]).forEach(s=>speak(s));
       streamDone=true;
-      history.push({role:'assistant',content:out});
+      history.push({role:'assistant',content:shown});
       store.set('hist',JSON.stringify(history));
       if(pendingSpeech<=0) afterSpeech();
       return;
@@ -384,9 +499,9 @@ afterSpeech=function(){ if(awaitingCmd){ setState('listening'); startRec('tap');
 $('orb').onclick=()=>{
   if(state==='speaking'||state==='thinking'){ silence(); setState('idle'); if(wakeOn) startRec('wake'); return; }
   if(state==='listening'){ stopRec(); setState('idle'); return; }
-  speechSynthesis.cancel(); unlockSpeech(); awaitingCmd=false; startRec('tap');
+  speechSynthesis.cancel(); unlockSpeech(); unlockAudio(); awaitingCmd=false; startRec('tap');
 };
-$('typed').onsubmit=e=>{ e.preventDefault(); const t=$('txt').value.trim(); if(!t)return; $('txt').value=''; silence(); unlockSpeech(); ask(t); };
+$('typed').onsubmit=e=>{ e.preventDefault(); const t=$('txt').value.trim(); if(!t)return; $('txt').value=''; silence(); unlockSpeech(); unlockAudio(); ask(t); };
 
 $('wake').checked=wakeOn;
 $('wake').onchange=async e=>{
@@ -404,6 +519,7 @@ $('openSet').onclick=()=>{
   $('prov').value=store.get('prov','gemini'); fillProv();
   $('hitap').value=store.get('hitap','Efendim'); $('rate').value=store.get('rate','1'); $('rv').textContent=$('rate').value;
   $('extra').value=store.get('extra',''); $('lang').value=store.get('lang','tr'); $('pitch').value=store.get('pitch','0.9'); $('pv').textContent=$('pitch').value;
+  $('web').checked=store.get('web','1')==='1';
   loadVoices(); $('dlg').showModal();
 };
 $('rate').oninput=()=>$('rv').textContent=$('rate').value;
@@ -456,9 +572,36 @@ $('save').onclick=()=>{
   store.set('model_'+p,$('model').value.trim()||(p==='gemini'?'gemini-flash-latest':'claude-sonnet-5-5'));
   store.set('hitap',$('hitap').value.trim()||'Efendim'); store.set('rate',$('rate').value);
   store.set('lang',$('lang').value); store.set('pitch',$('pitch').value);
+  store.set('web',$('web').checked?'1':'0');
   store.set('voice',$('voice').value); store.set('extra',$('extra').value);
 };
 $('clear').onclick=()=>{ history=[]; store.set('hist','[]'); $('log').innerHTML=''; sys('Geçmiş silindi.'); };
+
+/* ---------- Ajanda ekranı ---------- */
+function renderAgenda(){
+  const box=$('agList'); box.innerHTML='';
+  const list=agendaLoad().sort((a,b)=>a.when<b.when?-1:1);
+  if(!list.length){ box.textContent='Ajanda boş.'; box.style.color='var(--dim)'; return; }
+  box.style.color='';
+  list.forEach(x=>{
+    const row=document.createElement('div'); row.style.cssText='display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px';
+    const past=new Date(x.when).getTime()<Date.now();
+    const txt=document.createElement('div'); txt.style.cssText='flex:1;'+(past?'opacity:.5':'');
+    txt.textContent=(x.kind==='alarm'?'⏰ ':'📅 ')+x.when.replace('T',' ')+' · '+x.title;
+    const b1=document.createElement('button'); b1.type='button'; b1.className='ibtn'; b1.textContent='.ics'; b1.onclick=()=>downloadIcs([x]);
+    const b2=document.createElement('button'); b2.type='button'; b2.className='ibtn'; b2.textContent='Sil'; b2.onclick=()=>{ agendaSave(agendaLoad().filter(y=>y.id!==x.id)); renderAgenda(); };
+    row.append(txt,b1,b2); box.appendChild(row);
+  });
+}
+$('openAg').onclick=()=>{ renderAgenda(); $('agDlg').showModal(); };
+$('agAdd').onclick=()=>{
+  const w=$('agWhen').value, t=$('agTitle').value.trim();
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(w)||!t) return;
+  const list=agendaLoad(); const id=list.reduce((m,x)=>Math.max(m,x.id),0)+1;
+  list.push({id,when:w.slice(0,16),title:t,kind:$('agKind').value,fired:false}); agendaSave(list);
+  $('agTitle').value=''; renderAgenda();
+};
+$('agAll').onclick=()=>downloadIcs(agendaLoad().filter(x=>new Date(x.when).getTime()>=Date.now()));
 
 /* ---------- Açılış ---------- */
 history.forEach(m=>add(m.role==='user'?'u':'a',m.content));
