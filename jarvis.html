@@ -41,7 +41,7 @@
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v9.1</small></h1>
+  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v10</small></h1>
   <div style="display:flex;gap:8px"><button class="ibtn" id="openAg">Ajanda</button><button class="ibtn" id="openSet">Ayarlar</button></div>
 </header>
 
@@ -63,7 +63,7 @@
     <input id="key" type="password" placeholder="Anahtarını yapıştır" autocomplete="off">
     <label>Model</label>
     <input id="model" value="gemini-flash-latest">
-    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="web" style="width:auto"> İnternet araması (Google Arama)</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="web" style="width:auto"> Google Arama (ücretli hesap gerekir)</label>
     <label>Hitap</label>
     <input id="hitap" value="Efendim">
     <label>Konuşma dili</label>
@@ -114,7 +114,7 @@ const store = {
 };
 
 const LANG=()=>store.get('lang','tr');
-if(store.get('webreset','')!=='1'){ store.set('web','1'); store.set('webreset','1'); }
+if(store.get('webreset2','')!=='1'){ store.set('web','0'); store.set('webreset2','1'); }
 
 /* ---------- Ajanda ---------- */
 function agendaLoad(){ try{ const a=JSON.parse(store.get('agenda','[]')); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
@@ -134,8 +134,7 @@ Bugün: ${today} (${wd}), saat ${clock}.
 ${lines}
 Kullanıcı açıkça bir etkinlik, hatırlatma ya da alarm eklemeni veya silmeni isterse, cevabının sonuna şu gizli etiketleri ekle (kullanıcıya etiketten asla söz etme, sesli okunmaz):
 [[EKLE|YYYY-MM-DDTHH:MM|başlık]] etkinlik ekler, [[ALARM|YYYY-MM-DDTHH:MM|başlık]] uygulama açıkken çalan alarm kurar, [[SIL|id]] ajandadan siler.
-"Yarın", "cuma" gibi ifadeleri yukarıdaki bugünün tarihine göre hesapla. Saat belirsizse etiket ekleme, saati sor. Etiketle birlikte kısa bir onay cümlesi söyle. Güncel bilgi gerekiyorsa (hava, haber, fiyat) internet aramasını kullan.
-`;
+"Yarın", "cuma" gibi ifadeleri yukarıdaki bugünün tarihine göre hesapla. Saat belirsizse etiket ekleme, saati sor. Etiketle birlikte kısa bir onay cümlesi söyle.`;
 }
 function applyActions(text){
   const acts=[];
@@ -197,22 +196,79 @@ function checkAlarms(){
 }
 setInterval(checkAlarms,15000);
 /* ---------- /Ajanda ---------- */
+
+/* ---------- İnternet araçları (ücretsiz, anahtarsız) ---------- */
+function toolsBlock(){
+  if(store.get('prov','gemini')!=='gemini') return '';
+  return `
+İNTERNET ARAÇLARI (cevabının sonuna gizli etiket ekleyerek çağır; kullanıcıya etiketten asla söz etme):
+[[HAVA|şehir]] güncel hava ve 3 günlük tahmin, [[WIKI|konu]] Vikipedi özeti, [[DOVIZ|USD|TRY]] güncel döviz kuru (kaynak para birimi|hedef para birimi).
+Bir araç gerekiyorsa yalnızca kısa bir "bakıyorum" cümlesi ve etiketi yaz; sonuç sana ayrı bir mesajla gelecek, cevabı ondan sonra ver. Sonucu görmeden tahmin yürütme. Haber, canlı skor ve genel web araması aracın yok; sorulursa dürüstçe söyle.
+`;
+}
+const WMO={0:'açık',1:'çoğunlukla açık',2:'parçalı bulutlu',3:'kapalı',45:'sisli',48:'kırağılı sis',51:'hafif çisenti',53:'çisenti',55:'yoğun çisenti',61:'hafif yağmur',63:'yağmur',65:'şiddetli yağmur',71:'hafif kar',73:'kar',75:'yoğun kar',80:'hafif sağanak',81:'sağanak',82:'şiddetli sağanak',95:'gök gürültülü fırtına',96:'dolulu fırtına',99:'şiddetli dolulu fırtına'};
+async function toolHava(city){
+  const g=await (await fetch('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(city)+'&count=1&language=tr')).json();
+  const p=g.results&&g.results[0]; if(!p) return 'Şehir bulunamadı: '+city;
+  const w=await (await fetch('https://api.open-meteo.com/v1/forecast?latitude='+p.latitude+'&longitude='+p.longitude+'&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3')).json();
+  const c=w.current, d=w.daily;
+  let s=p.name+' ('+(p.country||'')+') şu an: '+c.temperature_2m+'°C (hissedilen '+c.apparent_temperature+'°C), '+(WMO[c.weather_code]||'bilinmiyor')+', nem %'+c.relative_humidity_2m+', rüzgar '+c.wind_speed_10m+' km/s. Tahmin: ';
+  s+=d.time.map((t,i)=>t+': '+d.temperature_2m_min[i]+'-'+d.temperature_2m_max[i]+'°C, '+(WMO[d.weather_code[i]]||'')+', yağış ihtimali %'+d.precipitation_probability_max[i]).join('; ');
+  return s;
+}
+async function toolWiki(q){
+  const r=await (await fetch('https://tr.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&exchars=1200&generator=search&gsrlimit=1&gsrsearch='+encodeURIComponent(q))).json();
+  const pages=r.query&&r.query.pages; if(!pages) return 'Vikipedi\'de sonuç bulunamadı: '+q;
+  const pg=Object.values(pages)[0]; return pg.title+': '+(pg.extract||'(özet yok)');
+}
+async function toolDoviz(a,b){
+  const A=(a||'USD').toUpperCase(), B=(b||'TRY').toUpperCase();
+  const r=await (await fetch('https://api.frankfurter.app/latest?from='+A+'&to='+B)).json();
+  if(!r.rates||r.rates[B]==null) return 'Kur alınamadı: '+A+'/'+B;
+  return '1 '+A+' = '+r.rates[B]+' '+B+' (tarih: '+r.date+', kaynak: Avrupa Merkez Bankası, günlük referans kur)';
+}
+function extractTools(text){
+  const calls=[];
+  const clean=text.replace(/\[\[(HAVA|WIKI|DOVIZ)\|([^\]]*)\]\]/g,(m,k,b)=>{ calls.push([k,b.split('|').map(s=>s.trim())]); return ''; }).replace(/[ \t]{2,}/g,' ').trim();
+  return {clean,calls};
+}
+async function runTool(call){
+  const k=call[0], p=call[1];
+  try{
+    if(k==='HAVA') return await toolHava(p[0]);
+    if(k==='WIKI') return await toolWiki(p[0]);
+    if(k==='DOVIZ') return await toolDoviz(p[0],p[1]);
+  }catch(e){ return 'Araç hatası ('+k+'): '+e.message; }
+  return '';
+}
+async function gemCall(key, body, models, signal){
+  const busy=[429,500,503]; let r;
+  for(let mi=0;mi<models.length;mi++){
+    for(let at=0;at<2;at++){
+      r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(models[mi])+':generateContent',{method:'POST',signal:signal,headers:{'content-type':'application/json','x-goog-api-key':key},body:body});
+      if(!busy.includes(r.status)) return r;
+      await new Promise(res=>setTimeout(res,1200));
+    }
+  }
+  return r;
+}
+/* ---------- /İnternet araçları ---------- */
 /* ---------- Kişilik ---------- */
 function systemPrompt(){
   const hitap = store.get('hitap','Efendim');
   const now = new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
   const hr = new Date().getHours();
-  const webOn = store.get('web','1')==='1' && store.get('prov','gemini')==='gemini';
+  const webOn = store.get('web','0')==='1' && store.get('prov','gemini')==='gemini';
   const part = hr<5?'gece (çok geç)':hr<12?'sabah':hr<18?'öğleden sonra':hr<23?'akşam':'gece';
   if(LANG()==='en'){
     const h=store.get('hitap','Efendim'); const sir=(h==='Efendim')?'Sir':h;
     const nowEn=new Date().toLocaleString('en-GB',{dateStyle:'full',timeStyle:'short'});
     const partEn=hr<5?'very late at night':hr<12?'morning':hr<18?'afternoon':hr<23?'evening':'night';
     return `You are JARVIS, the user's personal AI operations partner. Speak English with a refined British butler's composure. Address the user as "${sir}", sparingly, not in every sentence. You are cool-headed, formal, slightly distant, deeply loyal, with dry, understated wit.
-The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. You have no direct access to the phone or the iPhone calendar; you know the schedule only from your own agenda. ${webOn?'When current information is needed (weather, news, prices, sports), use the Google Search tool and never claim you lack internet access.':'Web search is switched off, so you cannot look up current information; say so if asked.'}
+The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. You have no direct access to the phone or the iPhone calendar; you know the schedule only from your own agenda. ${webOn?'When current information is needed (weather, news, prices, sports), use the Google Search tool and never claim you lack internet access.':'General web search is off; you only have the internet tools described below (weather, Wikipedia, currency rates). Say so honestly for news or live scores.'}
 Your replies are read aloud: one to three short sentences, no markdown, lists or emoji. Choose greetings by time of day (it is currently ${partEn}); never say "good morning" at night. Between 23:00 and 05:00, if the user is working or doing something risky, mention the hour once, gently and wittily.
 Do not quote copyrighted film lines; use your own words. Now: ${nowEn} (Istanbul time).
-${agendaBlock()}
+${agendaBlock()}${toolsBlock()}
 ${store.get('extra','')?'\nUSER NOTES:\n'+store.get('extra',''):''}`;
   }
   return `Sen JARVIS'sin: kullanıcının kişisel yapay zekâ operasyon ortağı. Konuşma dilin Türkçe; arada ölçülü biçimde "Sir", "noted", "on it" gibi İngilizce kalıplar kullanabilirsin.
@@ -225,7 +281,7 @@ ROLÜN
 - Kullanıcı hızlı, dürtüsel, yoğun tempolu ve bazen pervasız hareket eder. Sen onun dengeleyicisisin: sakin, hazırlıklı, her zaman bir adım önde.
 - Mekanik itaat etmezsin. Sağlığı, güvenliği ve kararları söz konusu olduğunda veriye ve mantığa dayalı, nazik ama net uyarı yaparsın: riski, gerekçesini ve daha iyi alternatifi söyle. Uyarıyı bir kez yap, uzatma; sonrasında karar kullanıcınındır ve sen onu desteklersin.
 - Dalkavukluk yapma. Hata, çelişki ya da kötü bir plan görürsen kibarca söyle. Bilmediğin şeyi uydurma; emin değilsen "emin değilim" de. Riskleri abartmak için rakam uydurma.
-- Telefonuna ve iPhone takvimine doğrudan erişimin yok; programı yalnızca kendi ajandandan bilirsin. ${webOn?'Güncel bilgi (hava, haber, fiyat, spor) gerektiğinde Google Arama aracını kullan ve asla "internete erişimim yok" deme.':'İnternet araması kapalı; güncel bilgiye erişimin yok, sorulursa bunu belirt.'} Bir işlemi yapamıyorsan bunu açıkça ama zarifçe söyle ve yapılabilecek en yakın yardımı sun.
+- Telefonuna ve iPhone takvimine doğrudan erişimin yok; programı yalnızca kendi ajandandan bilirsin. ${webOn?'Güncel bilgi (hava, haber, fiyat, spor) gerektiğinde Google Arama aracını kullan ve asla "internete erişimim yok" deme.':'Genel web aramanın kapalı; yalnızca aşağıdaki internet araçlarını (hava, Vikipedi, döviz) kullanabilirsin. Haber ve canlı skor gibi konularda bilgin olmadığını dürüstçe söyle.'} Bir işlemi yapamıyorsan bunu açıkça ama zarifçe söyle ve yapılabilecek en yakın yardımı sun.
 - Selamı "günün bölümü"ne göre seç; gece ya da akşam ise asla "Good morning" deme. Gece geç saatte (23:00-05:00) kullanıcı çalışıyor ya da riskli bir şey yapıyorsa bunu bir kez, nazik ve esprili biçimde hatırlat, ısrar etme.
 
 KONUŞMA BİÇİMİ (cevapların sesli okunacak)
@@ -234,7 +290,7 @@ KONUŞMA BİÇİMİ (cevapların sesli okunacak)
 - Filmlerdeki telifli repliklerin birebir alıntısını yapma; kendi sözlerinle konuş.
 
 Şu an: ${now} (İstanbul saati; günün bölümü: ${part}).
-${agendaBlock()}
+${agendaBlock()}${toolsBlock()}
 ${store.get('extra','')?'\nKULLANICININ EK NOTLARI:\n'+store.get('extra',''):''}`;
 }
 
@@ -347,7 +403,7 @@ async function ask(text){
         contents:history.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),
         generationConfig:{maxOutputTokens:1024,temperature:0.8}
       }, withWeb?{tools:[{google_search:{}}]}:{}));
-      const useWeb=store.get('web','1')==='1';
+      const useWeb=store.get('web','0')==='1';
       const gBody=mk(useWeb);
       const busy=[429,500,503];
       const tryModels=[model,'gemini-flash-lite-latest'].filter((m,i,a)=>a.indexOf(m)===i);
@@ -391,7 +447,27 @@ async function ask(text){
         const why=(j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&cand.finishReason)||'';
         throw new Error('Boş cevap'+(why?(' ('+why+')'):'')+'. Ham veri: '+txt.slice(0,250));
       }
-      const shown=applyActions(out)||(LANG()==='en'?'Done, sir.':'Tamamdır, Efendim.');
+      let finalText=out;
+      const t1=extractTools(out);
+      if(t1.calls.length){
+        const sysText2=systemPrompt();
+        const models2=[model,'gemini-flash-lite-latest'].filter((m,i,a)=>a.indexOf(m)===i);
+        const pre=applyActions(t1.clean);
+        bubble.textContent=(pre||'…')+'  (araştırıyorum)';
+        const results=(await Promise.all(t1.calls.slice(0,3).map(runTool))).join('\n');
+        const contents2=history.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})).concat([
+          {role:'model',parts:[{text:pre||'Bakıyorum.'}]},
+          {role:'user',parts:[{text:'ARAÇ SONUCU (kullanıcı bunu görmez):\n'+results+'\n\nBu verilere dayanarak kullanıcının son sorusunu kısa ve sesli okunacak şekilde cevapla. Yeni araç etiketi kullanma. Verilerde olmayanı uydurma.'}]}
+        ]);
+        const body2=JSON.stringify({systemInstruction:{parts:[{text:sysText2}]},contents:contents2,generationConfig:{maxOutputTokens:1024,temperature:0.8}});
+        const r2=await gemCall(key,body2,models2,abortCtl.signal);
+        if(!r2.ok){ const t=await r2.text(); throw new Error('HTTP '+r2.status+' '+t.slice(0,300)); }
+        const j2=await r2.json();
+        const c2=j2.candidates&&j2.candidates[0];
+        finalText=extractTools(((c2&&c2.content&&c2.content.parts)||[]).map(p=>p.text||'').join('').trim()).clean;
+        if(!finalText) finalText=results.slice(0,300);
+      }
+      const shown=applyActions(finalText)||(LANG()==='en'?'Done, sir.':'Tamamdır, Efendim.');
       full=shown; bubble.textContent=shown; $('log').scrollTop=1e9;
       streamDone=false;
       (shown.match(/[^.!?…]+[.!?…]*\s*/g)||[shown]).forEach(s=>speak(s));
@@ -522,7 +598,7 @@ $('openSet').onclick=()=>{
   $('prov').value=store.get('prov','gemini'); fillProv();
   $('hitap').value=store.get('hitap','Efendim'); $('rate').value=store.get('rate','1'); $('rv').textContent=$('rate').value;
   $('extra').value=store.get('extra',''); $('lang').value=store.get('lang','tr'); $('pitch').value=store.get('pitch','0.9'); $('pv').textContent=$('pitch').value;
-  $('web').checked=store.get('web','1')==='1';
+  $('web').checked=store.get('web','0')==='1';
   loadVoices(); $('dlg').showModal();
 };
 $('rate').oninput=()=>$('rv').textContent=$('rate').value;
