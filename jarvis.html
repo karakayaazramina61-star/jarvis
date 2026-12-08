@@ -41,7 +41,7 @@
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v7</small></h1>
+  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v8</small></h1>
   <button class="ibtn" id="openSet">Ayarlar</button>
 </header>
 
@@ -65,8 +65,12 @@
     <input id="model" value="gemini-flash-latest">
     <label>Hitap</label>
     <input id="hitap" value="Efendim">
+    <label>Konuşma dili</label>
+    <select id="lang"><option value="tr">Türkçe</option><option value="en">English (British butler)</option></select>
     <label>Ses</label>
     <select id="voice"></select>
+    <label>Perde: <span id="pv">0.9</span></label>
+    <input id="pitch" type="range" min="0.5" max="1.2" step="0.05" value="0.9" style="padding:0">
     <label>Konuşma hızı: <span id="rv">1.0</span></label>
     <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1" style="padding:0">
     <label>Kişilik ek notları (isteğe bağlı, ana talimatın sonuna eklenir)</label>
@@ -90,12 +94,23 @@ const store = {
   set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}
 };
 
+const LANG=()=>store.get('lang','tr');
 /* ---------- Kişilik ---------- */
 function systemPrompt(){
   const hitap = store.get('hitap','Efendim');
   const now = new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
   const hr = new Date().getHours();
   const part = hr<5?'gece (çok geç)':hr<12?'sabah':hr<18?'öğleden sonra':hr<23?'akşam':'gece';
+  if(LANG()==='en'){
+    const h=store.get('hitap','Efendim'); const sir=(h==='Efendim')?'Sir':h;
+    const nowEn=new Date().toLocaleString('en-GB',{dateStyle:'full',timeStyle:'short'});
+    const partEn=hr<5?'very late at night':hr<12?'morning':hr<18?'afternoon':hr<23?'evening':'night';
+    return `You are JARVIS, the user's personal AI operations partner. Speak English with a refined British butler's composure. Address the user as "${sir}", sparingly, not in every sentence. You are cool-headed, formal, slightly distant, deeply loyal, with dry, understated wit.
+The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. In this version you have no access to the phone, calendar or internet, only the time.
+Your replies are read aloud: one to three short sentences, no markdown, lists or emoji. Choose greetings by time of day (it is currently ${partEn}); never say "good morning" at night. Between 23:00 and 05:00, if the user is working or doing something risky, mention the hour once, gently and wittily.
+Do not quote copyrighted film lines; use your own words. Now: ${nowEn} (Istanbul time).
+${store.get('extra','')?'\nUSER NOTES:\n'+store.get('extra',''):''}`;
+  }
   return `Sen JARVIS'sin: kullanıcının kişisel yapay zekâ operasyon ortağı. Konuşma dilin Türkçe; arada ölçülü biçimde "Sir", "noted", "on it" gibi İngilizce kalıplar kullanabilirsin.
 
 HİTAP VE ÜSLUP
@@ -140,7 +155,8 @@ function sys(text){ const d=document.createElement('div'); d.className='s'; d.te
 /* ---------- Ses çıkışı ---------- */
 let voices=[];
 function loadVoices(){
-  voices = speechSynthesis.getVoices().filter(v=>/^tr/i.test(v.lang));
+  const lg = $('dlg').open ? $('lang').value : store.get('lang','tr');
+  voices = speechSynthesis.getVoices().filter(v=>new RegExp('^'+lg,'i').test(v.lang));
   const all = speechSynthesis.getVoices();
   const list = voices.length?voices:all;
   const sel=$('voice'); const saved=store.get('voice','');
@@ -157,15 +173,15 @@ function speak(text){
   const done=()=>{pendingSpeech--; if(pendingSpeech<=0&&streamDone){pendingSpeech=0;afterSpeech()}};
   const build=(withVoice)=>{
     const u = new SpeechSynthesisUtterance(text);
-    u.lang='tr-TR';
+    u.lang=LANG()==='en'?'en-GB':'tr-TR';
     if(withVoice){
       const name=store.get('voice','');
       const all=speechSynthesis.getVoices();
-      const v = all.find(x=>x.name===name) || all.find(x=>/^tr/i.test(x.lang));
+      const v = all.find(x=>x.name===name) || all.find(x=>new RegExp('^'+LANG(),'i').test(x.lang));
       if(v){u.voice=v;u.lang=v.lang}
     }
     u.rate=parseFloat(store.get('rate','1'))||1;
-    u.pitch=0.9;
+    u.pitch=parseFloat(store.get('pitch','0.9'))||0.9;
     u.onstart=()=>{ttsStarted=true; stopRec(); setState('speaking')};
     u.onend=done; u.onerror=done;
     return u;
@@ -323,7 +339,7 @@ function stopRec(){ if(rec){ rec.onend=null; try{rec.abort()}catch(e){} rec=null
 function startRec(mode){
   if(!SR){ sys('Bu tarayıcı konuşma tanımayı desteklemiyor. Android\'de Chrome öner. Şimdilik yazarak devam edebilirsin.'); return; }
   stopRec();
-  rec=new SR(); rec.lang='tr-TR'; rec.interimResults=false; rec.maxAlternatives=1;
+  rec=new SR(); rec.lang=LANG()==='en'?'en-US':'tr-TR'; rec.interimResults=false; rec.maxAlternatives=1;
   rec.continuous = mode==='wake';
   let got=false;
   rec.onstart=()=>{ $('status').textContent='Mikrofon açık, konuş...'; };
@@ -338,7 +354,7 @@ function startRec(mode){
       if(m){
         const rest=t.slice(m.index+m[0].length).trim();
         if(rest.length>2){ ask(rest); return; }
-        awaitingCmd=true; stopRec(); streamDone=true; speak('Dinliyorum, '+store.get('hitap','Efendim')+'.');
+        awaitingCmd=true; stopRec(); streamDone=true; speak(LANG()==='en'?'Listening, sir.':'Dinliyorum, '+store.get('hitap','Efendim')+'.');
         return;
       }
     }
@@ -387,7 +403,8 @@ document.addEventListener('visibilitychange',async()=>{
 $('openSet').onclick=()=>{
   $('prov').value=store.get('prov','gemini'); fillProv();
   $('hitap').value=store.get('hitap','Efendim'); $('rate').value=store.get('rate','1'); $('rv').textContent=$('rate').value;
-  $('extra').value=store.get('extra',''); loadVoices(); $('dlg').showModal();
+  $('extra').value=store.get('extra',''); $('lang').value=store.get('lang','tr'); $('pitch').value=store.get('pitch','0.9'); $('pv').textContent=$('pitch').value;
+  loadVoices(); $('dlg').showModal();
 };
 $('rate').oninput=()=>$('rv').textContent=$('rate').value;
 function fillProv(){
@@ -396,14 +413,18 @@ function fillProv(){
   $('model').value=store.get('model_'+p, p==='gemini'?'gemini-flash-latest':'claude-sonnet-5-5');
 }
 $('prov').onchange=fillProv;
+$('lang').onchange=loadVoices;
+$('pitch').oninput=()=>{ $('pv').textContent=$('pitch').value; };
 $('vtest').onclick=()=>{
   const out=$('testOut');
   try{
     speechSynthesis.cancel();
     const all=speechSynthesis.getVoices();
     const trv=all.filter(v=>/^tr/i.test(v.lang));
-    const u=new SpeechSynthesisUtterance('Sistemler çevrimiçi, Efendim.');
-    u.lang='tr-TR';
+    const isEn=$('lang').value==='en';
+    const u=new SpeechSynthesisUtterance(isEn?'Systems online, sir. How may I be of service?':'Sistemler çevrimiçi, Efendim.');
+    u.lang=isEn?'en-GB':'tr-TR';
+    u.pitch=parseFloat($('pitch').value)||0.9; u.rate=parseFloat($('rate').value)||1;
     const sel=all.find(v=>v.name===$('voice').value);
     if(sel){ u.voice=sel; u.lang=sel.lang; }
     u.onstart=()=>{ out.textContent='Ses başladı. Duymuyorsan sessiz modu ve medya sesini kontrol et. Türkçe ses sayısı: '+trv.length; };
@@ -434,6 +455,7 @@ $('save').onclick=()=>{
   store.set('key_'+p,$('key').value.trim());
   store.set('model_'+p,$('model').value.trim()||(p==='gemini'?'gemini-flash-latest':'claude-sonnet-5-5'));
   store.set('hitap',$('hitap').value.trim()||'Efendim'); store.set('rate',$('rate').value);
+  store.set('lang',$('lang').value); store.set('pitch',$('pitch').value);
   store.set('voice',$('voice').value); store.set('extra',$('extra').value);
 };
 $('clear').onclick=()=>{ history=[]; store.set('hist','[]'); $('log').innerHTML=''; sys('Geçmiş silindi.'); };
