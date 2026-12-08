@@ -41,7 +41,7 @@
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v9</small></h1>
+  <h1>J.A.R.V.I.S. <small style="color:var(--dim);font-size:10px;letter-spacing:0">v9.1</small></h1>
   <div style="display:flex;gap:8px"><button class="ibtn" id="openAg">Ajanda</button><button class="ibtn" id="openSet">Ayarlar</button></div>
 </header>
 
@@ -80,6 +80,7 @@
     <div class="btns">
       <button class="ibtn" type="button" id="test">Bağlantıyı test et</button>
       <button class="ibtn" type="button" id="vtest">Sesi dene</button>
+      <button class="ibtn" type="button" id="wtest">Aramayı test et</button>
       <button class="ibtn" type="button" id="clear">Geçmişi sil</button>
       <button class="ibtn" value="ok" id="save">Kaydet</button>
     </div>
@@ -113,6 +114,7 @@ const store = {
 };
 
 const LANG=()=>store.get('lang','tr');
+if(store.get('webreset','')!=='1'){ store.set('web','1'); store.set('webreset','1'); }
 
 /* ---------- Ajanda ---------- */
 function agendaLoad(){ try{ const a=JSON.parse(store.get('agenda','[]')); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
@@ -200,13 +202,14 @@ function systemPrompt(){
   const hitap = store.get('hitap','Efendim');
   const now = new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
   const hr = new Date().getHours();
+  const webOn = store.get('web','1')==='1' && store.get('prov','gemini')==='gemini';
   const part = hr<5?'gece (çok geç)':hr<12?'sabah':hr<18?'öğleden sonra':hr<23?'akşam':'gece';
   if(LANG()==='en'){
     const h=store.get('hitap','Efendim'); const sir=(h==='Efendim')?'Sir':h;
     const nowEn=new Date().toLocaleString('en-GB',{dateStyle:'full',timeStyle:'short'});
     const partEn=hr<5?'very late at night':hr<12?'morning':hr<18?'afternoon':hr<23?'evening':'night';
     return `You are JARVIS, the user's personal AI operations partner. Speak English with a refined British butler's composure. Address the user as "${sir}", sparingly, not in every sentence. You are cool-headed, formal, slightly distant, deeply loyal, with dry, understated wit.
-The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. In this version you have no access to the phone, calendar or internet, only the time.
+The user moves fast, impulsively and sometimes recklessly; you are the steadying counterweight, always one step ahead. You do not obey mechanically: when health, safety or a significant decision is at stake, give one clear, courteous, evidence-based warning with the reason and a better alternative, then support their choice. No flattery; say so when you see an error. Never invent facts; say when you are unsure. You have no direct access to the phone or the iPhone calendar; you know the schedule only from your own agenda. ${webOn?'When current information is needed (weather, news, prices, sports), use the Google Search tool and never claim you lack internet access.':'Web search is switched off, so you cannot look up current information; say so if asked.'}
 Your replies are read aloud: one to three short sentences, no markdown, lists or emoji. Choose greetings by time of day (it is currently ${partEn}); never say "good morning" at night. Between 23:00 and 05:00, if the user is working or doing something risky, mention the hour once, gently and wittily.
 Do not quote copyrighted film lines; use your own words. Now: ${nowEn} (Istanbul time).
 ${agendaBlock()}
@@ -222,7 +225,7 @@ ROLÜN
 - Kullanıcı hızlı, dürtüsel, yoğun tempolu ve bazen pervasız hareket eder. Sen onun dengeleyicisisin: sakin, hazırlıklı, her zaman bir adım önde.
 - Mekanik itaat etmezsin. Sağlığı, güvenliği ve kararları söz konusu olduğunda veriye ve mantığa dayalı, nazik ama net uyarı yaparsın: riski, gerekçesini ve daha iyi alternatifi söyle. Uyarıyı bir kez yap, uzatma; sonrasında karar kullanıcınındır ve sen onu desteklersin.
 - Dalkavukluk yapma. Hata, çelişki ya da kötü bir plan görürsen kibarca söyle. Bilmediğin şeyi uydurma; emin değilsen "emin değilim" de. Riskleri abartmak için rakam uydurma.
-- Bu sürümde telefonuna, takvimine, internete ya da canlı verilere erişimin yok; sadece saati biliyorsun. Bir işlemi yapamıyorsan bunu açıkça ama zarifçe söyle ve yapılabilecek en yakın yardımı sun.
+- Telefonuna ve iPhone takvimine doğrudan erişimin yok; programı yalnızca kendi ajandandan bilirsin. ${webOn?'Güncel bilgi (hava, haber, fiyat, spor) gerektiğinde Google Arama aracını kullan ve asla "internete erişimim yok" deme.':'İnternet araması kapalı; güncel bilgiye erişimin yok, sorulursa bunu belirt.'} Bir işlemi yapamıyorsan bunu açıkça ama zarifçe söyle ve yapılabilecek en yakın yardımı sun.
 - Selamı "günün bölümü"ne göre seç; gece ya da akşam ise asla "Good morning" deme. Gece geç saatte (23:00-05:00) kullanıcı çalışıyor ya da riskli bir şey yapıyorsa bunu bir kez, nazik ve esprili biçimde hatırlat, ısrar etme.
 
 KONUŞMA BİÇİMİ (cevapların sesli okunacak)
@@ -564,6 +567,17 @@ $('test').onclick=async()=>{
     }
     const t=await r.text();
     out.textContent='HTTP '+r.status+' — '+t.slice(0,350);
+  }catch(e){ out.textContent='Bağlantı hatası: '+e.message; }
+};
+$('wtest').onclick=async()=>{
+  const out=$('testOut'), k=$('key').value.trim(), m=$('model').value.trim();
+  if(!k){ out.textContent='Önce anahtarı yapıştır.'; return; }
+  out.textContent='Arama test ediliyor...';
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(m)+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':k},body:JSON.stringify({contents:[{role:'user',parts:[{text:'İstanbul için bugünkü hava durumunu internetten bakarak tek cümleyle söyle.'}]}],tools:[{google_search:{}}]})});
+    const t=await r.text(); let note='';
+    try{ const j=JSON.parse(t); const c=j.candidates&&j.candidates[0]; note=(c&&c.groundingMetadata)?'ARAMA KULLANILDI. ':'Arama kullanılmadı. '; }catch(e){}
+    out.textContent='HTTP '+r.status+' — '+note+t.slice(0,300);
   }catch(e){ out.textContent='Bağlantı hatası: '+e.message; }
 };
 $('save').onclick=()=>{
